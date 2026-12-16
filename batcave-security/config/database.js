@@ -9,7 +9,7 @@ const db = new Database(dbPath);
 // Activation des clés étrangères dans SQLite
 db.pragma("foreign_keys = ON");
 
-// Création de la table des utilisateurs (Phase 1.0, bonus rôle & TP4 2FA)
+// Création de la table des utilisateurs (Phase 1.0, bonus rôle, TP4 2FA & TP5 OAuth2/OIDC)
 db.exec(`
 	CREATE TABLE IF NOT EXISTS users (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -17,11 +17,15 @@ db.exec(`
 		password TEXT NOT NULL,
 		role TEXT DEFAULT 'JUSTICIER',
 		two_factor_secret TEXT,
-		two_factor_enabled INTEGER DEFAULT 0
+		two_factor_enabled INTEGER DEFAULT 0,
+		provider TEXT DEFAULT 'local',
+		provider_id TEXT,
+		email TEXT,
+		name TEXT
 	);
 `);
 
-// Migration incrémentale : ajout des colonnes 2FA si la table users préexistait (TP4 - Étape 3)
+// Migration incrémentale : ajout des colonnes 2FA et OAuth2/OIDC si la table users préexistait
 try {
 	db.exec("ALTER TABLE users ADD COLUMN two_factor_secret TEXT;");
 } catch (e) {
@@ -32,6 +36,32 @@ try {
 } catch (e) {
 	// Colonne déjà existante
 }
+try {
+	db.exec("ALTER TABLE users ADD COLUMN provider TEXT DEFAULT 'local';");
+} catch (e) {
+	// Colonne déjà existante
+}
+try {
+	db.exec("ALTER TABLE users ADD COLUMN provider_id TEXT;");
+} catch (e) {
+	// Colonne déjà existante
+}
+try {
+	db.exec("ALTER TABLE users ADD COLUMN email TEXT;");
+} catch (e) {
+	// Colonne déjà existante
+}
+try {
+	db.exec("ALTER TABLE users ADD COLUMN name TEXT;");
+} catch (e) {
+	// Colonne déjà existante
+}
+
+// Index unique composite anti-collision entre fournisseurs OAuth2/OIDC (TP5 - Étape 0)
+db.exec(`
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_users_provider_account
+	ON users(provider, provider_id);
+`);
 
 // Création de la table des rapports de mission (Phase 3.1)
 db.exec(`
@@ -87,6 +117,16 @@ try {
 } catch (e) {
 	// Colonne déjà existante
 }
+
+// Table des sessions OAuth 2.0 / OIDC temporaires pour PKCE et protection CSRF (TP5)
+db.exec(`
+	CREATE TABLE IF NOT EXISTS oauth_sessions (
+		state TEXT PRIMARY KEY,
+		provider TEXT NOT NULL,
+		code_verifier TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+`);
 
 // Export de l'instance de la base de données
 module.exports = db;
