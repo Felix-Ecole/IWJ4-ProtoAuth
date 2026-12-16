@@ -4,6 +4,7 @@ const loginRouter = require("./auth/login");
 const twoFactorRouter = require("./auth/twoFactor");
 const tokensRouter = require("./auth/tokens");
 const passwordRouter = require("./auth/password");
+const oauthRouter = require("./auth/oauth");
 const { getUserScopes, auditLog } = require("./auth/helpers");
 
 const router = express.Router();
@@ -13,6 +14,7 @@ router.use(loginRouter);
 router.use(twoFactorRouter);
 router.use(tokensRouter);
 router.use(passwordRouter);
+router.use(oauthRouter);
 
 // Exportation des helpers de sécurité
 router.getUserScopes = getUserScopes;
