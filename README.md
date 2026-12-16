@@ -2,6 +2,12 @@
 
 Projet pédagogique dédié à l'étude et à l'implémentation progressive de différents mécanismes d'authentification et d'autorisation dans des architectures applicatives modernes.
 
+### Sommaire
+- [Sommaire des Travaux Pratiques](#sommaire-des-travaux-pratiques)
+- [Démarrage Rapide](#démarrage-rapide)
+- [Conventions du projet](#conventions-du-projet)
+- [Prérequis et environnement d'exécution](#prérequis-et-environnement-dexécution)
+
 ---
 
 ## Sommaire des Travaux Pratiques
@@ -12,6 +18,7 @@ Projet pédagogique dédié à l'étude et à l'implémentation progressive de d
 | **TP2** | `batcave-security` | Badges de session (cookie signé `bat_identity`), SQLite Store, Anti-Hijacking & Registre d'audit | `tp2-systeme-badges` | Terminé (`v2.0.0`) |
 | **TP3** | `batcave-security` | Modèle stateless JWT, Refresh Tokens persistants, Retry Pattern frontend, directives ANSSI, Rotation & 2FA | `tp3-systeme-jetons` | Terminé (`v3.0.0`) |
 | **TP4** | `batcave-security` | Opération Arkham Citadel : Zéro-Confiance, Helmet, 2FA TOTP (RFC 6238), Scopes OAuth2 | `tp4-operation-arkham-citadel` | Terminé (`v4.0.0`) |
+| **TP5** | `batcave-security` | Multivers Batcave : OAuth 2.0 & OpenID Connect natif avec PKCE S256 (Google, Microsoft, Discord) | `tp5-multivers-batcave` | Terminé (`v5.0.0`) |
 
 ---
 
@@ -21,9 +28,9 @@ Projet pédagogique dédié à l'étude et à l'implémentation progressive de d
 # Se positionner sur le module
 cd batcave-security
 
-# Copier le fichier d'environnement et installer les dépendances
+# Copier le fichier d'environnement et installer les dépendances (sans compilation native inutile)
 cp .env.example .env
-npm install
+npm ci --ignore-scripts
 
 # Démarrer le serveur
 npm start
@@ -32,6 +39,9 @@ Le serveur écoute par défaut sur [http://localhost:3000](http://localhost:3000
 
 ### Lancement des bancs d'essais automatisés
 ```bash
+# Exécuter le banc d'essais officiel du TP5 (OAuth 2.0 / OIDC + PKCE + anti-collision)
+node tests/TP5.js
+
 # Exécuter le banc d'essais officiel du TP4 (37 assertions validées - 100%)
 node tests/TP4.js
 

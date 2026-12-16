@@ -2,17 +2,28 @@
 
 Ce document rassemble les consignes techniques, les protocoles de validation et les normes de développement applicables au projet.
 
+### Sommaire
+- [1. Démarrage et Environnement Local](#1-démarrage-et-environnement-local)
+- [2. Persistance, Rôles et Permissions](#2-persistance-rôles-et-permissions)
+- [3. Procédures de Validation et Recette (TP1)](#3-procédures-de-validation-et-recette-tp1)
+- [4. Procédures de Validation et Recette (TP2)](#4-procédures-de-validation-et-recette-tp2)
+- [5. Procédures de Validation et Recette (TP3)](#5-procédures-de-validation-et-recette-tp3)
+- [6. Procédures de Validation et Recette (TP4)](#6-procédures-de-validation-et-recette-tp4)
+- [7. Procédures de Validation et Recette (TP5)](#7-procédures-de-validation-et-recette-tp5)
+- [8. Conventions Git et Livrables](#8-conventions-git-et-livrables)
+
 ---
 
 ## 1. Démarrage et Environnement Local
 
 ### Dépendances et Lancement
 ```bash
-# Accéder au module actif (TP1)
+# Accéder au module actif
 cd batcave-security
 
-# Installation des dépendances
-npm install
+# Copier le fichier d'environnement et installer les dépendances (sans compilation native inutile)
+cp .env.example .env
+npm ci --ignore-scripts
 
 # Démarrage avec rechargement automatique
 npm start
@@ -196,7 +207,7 @@ La validation du TP4 repose sur le mode **Zéro-Confiance**, le durcissement app
 ### Méthode 1 : Banc d'Essais Automatisé (100% de couverture)
 Le banc d'essais teste 37 assertions couvrant l'ensemble des scénarios critiques :
 ```bash
-node robots/test_tp4.js
+node tests/TP4.js
 ```
 
 ### Méthode 2 : Ligne de commande cURL (Flux Zéro-Confiance & Double Facteur)
@@ -236,10 +247,85 @@ curl -i -b cookies_tp4.txt http://localhost:3000/api/batmobile/systems
 
 ---
 
-## 7. Conventions Git et Livrables
+## 7. Procédures de Validation et Recette (TP5)
+
+La validation du TP5 porte sur l'authentification fédérée **OAuth 2.0 & OpenID Connect (Authorization Code Flow + PKCE S256)** implémentée nativement (sans librairie externe) pour **Google**, **Microsoft** et **Discord**.
+
+### Configuration des fournisseurs OAuth 2.0 / OIDC (Google, Microsoft, Discord)
+
+Avant de tester la connexion réelle dans le navigateur, copiez `batcave-security/.env.example` vers `batcave-security/.env`, puis créez une application OAuth dans chaque portail développeur souhaité.
+
+> [!IMPORTANT]
+> Les fournisseurs imposent une **correspondance exacte au caractère près** entre l'URI de redirection déclarée dans leur console et celle envoyée par le serveur (`http://`, `localhost:3000`, aucun `/` final). Une divergence minimale déclenche une erreur `redirect_uri_mismatch` ou « redirect_uri OAuth2 non valide ».
+
+#### Récapitulatif des Redirect URIs (ordre identique à `.env.example`)
+
+| Fournisseur | Protocole | Redirect URI exacte à déclarer | Variables `.env` à renseigner |
+| :--- | :--- | :--- | :--- |
+| **Google** | OpenID Connect | `http://localhost:3000/api/auth/callback/google` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| **Microsoft** | OpenID Connect (Entra ID v2.0) | `http://localhost:3000/api/auth/callback/microsoft` | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` |
+| **Discord** | OAuth 2.0 pur | `http://localhost:3000/api/auth/callback/discord` | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` |
+
+#### 1. Google (OpenID Connect)
+1. Ouvrez la **[Google Cloud Console](https://console.cloud.google.com/)** et sélectionnez ou créez un projet.
+2. Dans **API et services > Écran de consentement OAuth** (ou *Google Auth Platform*), configurez un type d'utilisateur **Externe**. Si l'application reste en mode *Test*, ajoutez votre adresse Google dans la liste des **Utilisateurs tests**.
+3. Dans **API et services > Identifiants**, cliquez sur **Créer des identifiants > ID client OAuth** et choisissez le type **Application Web**.
+4. Dans la section **URI de redirection autorisés**, ajoutez exactement :
+   ```text
+   http://localhost:3000/api/auth/callback/google
+   ```
+5. Enregistrez, puis copiez l'**ID client** et le **Code secret du client** dans `batcave-security/.env` (`GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`).
+6. **Spécificité technique :** Google renvoie un `id_token` JWT OIDC (scopes `openid profile email`) contenant `sub`, `email` et `name`, décodé directement côté serveur.
+
+#### 2. Microsoft Entra ID v2.0 (OpenID Connect)
+1. Ouvrez le **[Portail Azure / Microsoft Entra](https://portal.azure.com/)** et allez dans **Microsoft Entra ID > Inscriptions d'applications > Nouvelle inscription**.
+2. Donnez un nom à l'application et sélectionnez comme types de comptes pris en charge : **Comptes dans un annuaire organisationnel quelconque et comptes Microsoft personnels** (requis pour les endpoints `/common/oauth2/v2.0/...`).
+3. Dans **URI de redirection**, choisissez la plateforme **Web** et saisissez exactement :
+   ```text
+   http://localhost:3000/api/auth/callback/microsoft
+   ```
+4. Après création, copiez l'**ID d'application (client)** depuis la vue d'ensemble dans `MICROSOFT_CLIENT_ID`.
+5. Allez dans **Certificats et secrets > Secrets client > Nouveau secret client**, créez un secret et copiez sa **Valeur** (et non l'*ID du secret*) dans `MICROSOFT_CLIENT_SECRET`.
+6. **Spécificité technique :** Microsoft renvoie un `id_token` OIDC (scopes `openid profile email`). Selon le type de compte, l'adresse email peut être absente du claim `email` et fournie dans `preferred_username` : `oauthService.js` gère automatiquement ce fallback (`payload.email || payload.preferred_username`) ainsi que `payload.sub || payload.oid`.
+
+#### 3. Discord (OAuth 2.0)
+1. Ouvrez le **[Discord Developer Portal](https://discord.com/developers/applications)**, créez une application (**New Application**) puis ouvrez l'onglet **OAuth2** dans le menu de gauche.
+2. Dans la section **Redirects**, cliquez sur **Add Redirect** et saisissez exactement :
+   ```text
+   http://localhost:3000/api/auth/callback/discord
+   ```
+3. Cliquez impérativement sur **Save Changes** en bas de la page (sans sauvegarde, Discord rejette la requête avec *« redirect_uri OAuth2 non valide »*).
+4. Dans **Client information**, copiez le **Client ID** dans `DISCORD_CLIENT_ID`, puis cliquez sur **Reset Secret** pour récupérer le **Client Secret** et le placer dans `DISCORD_CLIENT_SECRET`.
+5. **Spécificité technique :** Contrairement à Google et Microsoft, Discord implémente uniquement **OAuth 2.0** (scopes `identify email`) et ne renvoie pas d'`id_token`. Après l'échange du code, `oauthService.js` effectue un second appel authentifié `GET https://discord.com/api/users/@me` avec `Authorization: Bearer <access_token>` pour récupérer `id`, `global_name`/`username` et `email`.
+
+> [!NOTE]
+> Les fournisseurs laissés à `a_completer` dans `.env` ne font pas crasher le serveur : un clic sur leur bouton redirige proprement vers `/auth/login?error=...` avec un message explicite.
+
+### Méthode 1 : Banc d'Essais Automatisé (46 assertions)
+Le banc d'essais du TP5 est 100 % autonome (aucun accès Internet ni secret réel requis) : il démarre l'application sur le port `3457` et un serveur mock OAuth 2.0 / OIDC sur le port `3458` :
+```bash
+node tests/TP5.js
+```
+Il valide PKCE S256, les redirections `302`, la persistance et la purge anti-rejeu de `oauth_sessions`, la gestion de `?error=access_denied`, la protection CSRF sur `state`, les flux complets Google/Microsoft/Discord, les cookies `HttpOnly` / `SameSite=Strict`, l'accès à `/api/me`, l'anti-collision multi-fournisseurs (même `provider_id` chez 3 fournisseurs -> 3 comptes distincts) et l'upsert `ON CONFLICT`.
+
+### Méthode 2 : Parcours Navigateur Web (Connexion fédérée & Annulation)
+1. Démarrer le serveur (`cd batcave-security && npm start`) après avoir configuré au moins un fournisseur dans `.env`.
+2. Ouvrir `http://localhost:3000/auth/login` avec les DevTools ouverts (`F12`, onglets **Network** et **Application > Cookies**).
+3. Cliquer sur **Se connecter avec Google**, **Microsoft** ou **Discord** :
+   - Observer la redirection `302` incluant `response_type=code`, `state`, `code_challenge` et `code_challenge_method=S256`.
+   - Cliquer sur **Annuler** chez le fournisseur pour vérifier le retour propre sur `/auth/login?error=...` sans erreur serveur.
+   - Recommencer en acceptant l'autorisation : redirection automatique vers `/bat-computer` avec émission des cookies `token` (15 min) et `refreshToken` (7 jours), tous deux marqués `HttpOnly` et `SameSite=Strict`.
+4. Inspecter `database.db` dans *SQLite Viewer* :
+   - La table `oauth_sessions` a bien consommé et supprimé le `state` utilisé.
+   - La table `users` contient l'utilisateur fédéré avec `provider`, `provider_id`, `email`, `name` et un mot de passe non utilisable localement (`!OAUTH2_EXTERNAL_ACCOUNT!`).
+   - La table `connexions_audit` trace l'événement `OAUTH_LOGIN_<PROVIDER>` (ou `OAUTH_CANCELLED`).
+
+---
+
+## 8. Conventions Git et Livrables
 
 - **Branche principale** : `master`
-- **Branches de travail** : `tp<numero>-<theme>` (ex. : `tp4-operation-arkham-citadel`)
-- **Releases** : Tags annotés SemVer (`v1.0.0`, `v2.0.0`, `v3.0.0`, `v4.0.0`)
-- **Documentation** : Mise à jour conjointe du `README.md` racine, du `README.md` du TP et du `CHANGELOG.md`.
+- **Branches de travail** : `tp<numero>-<theme>` (ex. : `tp5-multivers-batcave`)
+- **Releases** : Tags annotés SemVer (`v1.0.0`, `v2.0.0`, `v3.0.0`, `v4.0.0`, `v5.0.0`)
+- **Documentation** : Mise à jour conjointe du `README.md` racine, du `README.md` du TP, du `DEVELOPMENT.md` et du `CHANGELOG.md`.
 

@@ -6,6 +6,20 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ---
 
+## [5.0.0] - 2026-12-16
+
+### Ajouté
+- Implémentation native OAuth 2.0 et OpenID Connect (Authorization Code Flow + PKCE S256) sans librairie externe pour **Google** (OIDC), **Microsoft Entra ID v2.0** (OIDC) et **Discord** (OAuth 2.0 pur via `/api/users/@me`).
+- Migration SQLite avec création de la table `oauth_sessions` (`state`, `provider`, `code_verifier`) et enrichissement de `users` (`provider`, `provider_id`, `email`, `name`) protégé par l'index unique composite `idx_users_provider_account` (anti-collision multi-fournisseurs).
+- Ajout de `services/cryptoService.js` (génération `code_verifier`, `code_challenge` SHA-256 Base64URL et `state` CSRF).
+- Ajout de `models/userModel.js` (gestion des sessions OAuth temporaires et `upsertUser` via `ON CONFLICT(provider, provider_id)`).
+- Ajout de `services/oauthService.js` (registre extensible `PROVIDERS`, échange back-channel, décodage `id_token` et normalisation des profils).
+- Ajout de `controllers/authController.js` et `routes/auth/oauth.js` (`/api/auth/login/:provider`, `/api/auth/callback/:provider`) avec gestion propre du refus utilisateur (`?error=access_denied`), protection CSRF (`state` à usage unique), délivrance des cookies JWT `HttpOnly` / `SameSite=Strict` et audit dans `connexions_audit`.
+- Intégration des 3 boutons de connexion fédérée (Google, Microsoft, Discord) dans `views/login.html` sans gestionnaire inline (compatible CSP Helmet).
+- Ajout du banc d'essais autonome `tests/TP5.js` avec serveur mock OAuth 2.0 / OIDC local.
+
+---
+
 ## [4.0.0] - 2026-10-23
 
 ### Ajouté

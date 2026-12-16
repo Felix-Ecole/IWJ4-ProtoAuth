@@ -4,6 +4,15 @@ Serveur centralisé d'authentification et de contrôle d'accès au Bat-Ordinateu
 
 Le système s'appuie sur une authentification HTTP **Basic Auth**, un hachage salé via **Bcrypt** et une persistance sous **SQLite** (`better-sqlite3`).
 
+### Sommaire
+- [1. Contexte et Architecture Fonctionnelle](#1-contexte-et-architecture-fonctionnelle)
+- [2. Modèle de Données SQLite (`database.db`)](#2-modèle-de-données-sqlite-databasedb)
+- [3. Spécification des Endpoints de l'API](#3-spécification-des-endpoints-de-lapi)
+- [4. TP2 - Le Système de Badges de la Batcave (Modernisation)](#4-tp2---le-système-de-badges-de-la-batcave-modernisation)
+- [5. TP3 - Le Système de Jetons de la Batcave (Architecture Stateless)](#5-tp3---le-système-de-jetons-de-la-batcave-architecture-stateless)
+- [6. TP4 - Opération Arkham Citadel (Mode Zéro-Confiance & 2FA TOTP)](#6-tp4---opération-arkham-citadel-mode-zéro-confiance--2fa-totp)
+- [7. TP5 - Le Multivers de la Batcave (OAuth 2.0 & OIDC)](#7-tp5---le-multivers-de-la-batcave-oauth-20--oidc)
+
 ---
 
 ## 1. Contexte et Architecture Fonctionnelle
@@ -322,6 +331,77 @@ sequenceDiagram
 
 ---
 
+## 7. TP5 - Le Multivers de la Batcave (OAuth 2.0 & OIDC)
+
+Pour fédérer les identités d'alliés externes sans recréer ni stocker leurs mots de passe, la Batcave implémente nativement le flux **OAuth 2.0 Authorization Code + PKCE (S256)** et **OpenID Connect** sans aucune librairie OAuth tierce (`passport`, `openid-client` ou SDK fournisseur exclus).
+
+### 7.1 Architecture Modulaire TP5
+- `services/cryptoService.js` : génération cryptographique de `code_verifier` (32 octets Base64URL), `code_challenge` (`Base64URL(SHA-256(verifier))`) et `state` anti-CSRF.
+- `services/oauthService.js` : registre extensible `PROVIDERS` (**Google**, **Microsoft**, **Discord**), construction des URLs d'autorisation, échange back-channel `POST /token` (`application/x-www-form-urlencoded`), décodage d'`id_token` (OIDC) et appel `/api/users/@me` (Discord OAuth 2.0).
+- `models/userModel.js` : gestion des sessions temporaires `oauth_sessions` (usage unique anti-rejeu) et `upsertUser` via `ON CONFLICT(provider, provider_id)`.
+- `controllers/authController.js` & `routes/auth/oauth.js` : gestion de `/api/auth/login/:provider` et `/api/auth/callback/:provider`, interception propre du refus utilisateur (`?error=access_denied`), délivrance des cookies JWT Batcave (`token` 15 min + `refreshToken` 7 jours, `HttpOnly`, `SameSite=Strict`) et journalisation dans `connexions_audit`.
+- `views/login.html` : ajout des 3 boutons de connexion fédérée (Google, Microsoft, Discord) sans aucun attribut `onclick` inline (compatible `script-src-attr 'none'` d'Helmet v8).
+
+### 7.2 Modèle SQLite Anti-Collision Multi-Fournisseurs
+- Table `oauth_sessions (state PRIMARY KEY, provider, code_verifier, created_at)` : stocke le `code_verifier` PKCE côté serveur et valide le `state` CSRF au callback avant suppression immédiate.
+- Colonnes ajoutées sur `users` : `provider` (`'local'` par défaut), `provider_id`, `email`, `name`.
+- Index unique composite `idx_users_provider_account ON users(provider, provider_id)` : un même identifiant numérique `12345` venant de Google, Microsoft et Discord crée bien **3 comptes distincts**, et toute reconnexion sur le même couple `(provider, provider_id)` met à jour `email` et `name` sans doublon.
+
+### 7.3 Comparatif des 3 Fournisseurs (ordre identique à `.env.example`)
+
+| Fournisseur | Protocole | Scopes | Récupération d'identité | Redirect URI exacte | Particularité gérée |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Google** | OpenID Connect | `openid profile email` | Décodage JWT `id_token` (`sub`, `email`, `name`) | `http://localhost:3000/api/auth/callback/google` | Consentement OAuth (mode Test -> utilisateurs tests requis) |
+| **Microsoft** | OpenID Connect (Entra ID v2.0) | `openid profile email` | Décodage JWT `id_token` (`sub`/`oid`, `email`/`preferred_username`, `name`) | `http://localhost:3000/api/auth/callback/microsoft` | Fallback automatique sur `preferred_username` et `oid` ; copier la **Valeur** du secret client |
+| **Discord** | OAuth 2.0 pur | `identify email` | Appel back-channel `GET /api/users/@me` avec `Bearer <access_token>` | `http://localhost:3000/api/auth/callback/discord` | Aucun `id_token` renvoyé par Discord ; sauvegarde obligatoire (*Save Changes*) des Redirects |
+
+### 7.4 Diagramme de Flux OAuth 2.0 / OIDC avec PKCE
+
+```mermaid
+sequenceDiagram
+%%{init: {'theme': 'default'}}%%
+    participant Nav as Navigateur
+    participant API as Batcave API
+    participant DB as SQLite
+    participant IdP as Fournisseur (Google / Microsoft / Discord)
+
+    Note over Nav,IdP: 1. Initiation & PKCE S256
+    Nav->>API: GET /api/auth/login/:provider
+    API->>API: Génère state, code_verifier et code_challenge (SHA-256)
+    API->>DB: INSERT oauth_sessions (state, provider, code_verifier)
+    API-->>Nav: 302 Redirect vers IdP (?response_type=code&state&code_challenge&S256)
+
+    Note over Nav,IdP: 2. Consentement utilisateur
+    Nav->>IdP: Authentification et consentement
+    alt Utilisateur clique Annuler
+        IdP-->>Nav: 302 /api/auth/callback/:provider?error=access_denied
+        Nav->>API: Callback avec error
+        API->>DB: Purge state éventuel + log OAUTH_CANCELLED
+        API-->>Nav: 302 /auth/login?error=...
+    else Utilisateur accepte
+        IdP-->>Nav: 302 /api/auth/callback/:provider?code=...&state=...
+        Nav->>API: Callback avec code et state
+        API->>DB: Vérifie state + provider, puis DELETE immédiat (usage unique)
+        API->>IdP: POST /token (code, code_verifier, client_secret)
+        IdP-->>API: tokens (id_token OIDC ou access_token Discord)
+        opt Mode OAuth 2.0 pur (Discord)
+            API->>IdP: GET /api/users/@me (Authorization: Bearer)
+            IdP-->>API: Profil utilisateur JSON
+        end
+        API->>DB: Upsert users ON CONFLICT(provider, provider_id) + INSERT refresh_tokens
+        API-->>Nav: 302 /bat-computer + Cookies token (15m) & refreshToken (7j)
+    end
+```
+
+### 7.5 Tableau Récapitulatif des Endpoints (TP5)
+
+| Méthode | Route | Protection | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/auth/login/:provider` | Public | Génère `state` + PKCE S256, persiste en `oauth_sessions` et redirige vers `google`, `microsoft` ou `discord` |
+| `GET` | `/api/auth/callback/:provider` | Validation `state` + PKCE | Gère `?error=access_denied`, vérifie et supprime `state`, échange le `code`, upsert SQLite et émet les cookies JWT |
+
+---
+
 > [!NOTE]
-> Pour les instructions d'installation, de lancement et les procédures de validation (cURL, Postman, navigateur), consultez le document racine [`DEVELOPMENT.md`](../DEVELOPMENT.md).
+> Pour les instructions d'installation, de lancement, la configuration détaillée des consoles développeurs (Google, Microsoft, Discord) et les procédures de validation (`tests/TP5.js`, cURL, navigateur), consultez le document racine [`DEVELOPMENT.md`](../DEVELOPMENT.md).
 
